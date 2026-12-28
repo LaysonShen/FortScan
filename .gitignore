@@ -1,0 +1,22 @@
+# Build outputs
+/build/
+/x64/
+/Win32/
+/*.exe
+/*.obj
+/*.pdb
+/*.ilk
+/*.suo
+/*.user
+/.vs/
+/forscan
+
+# Generated reports
+/forscan_output/
+/report/
+
+# Local/test material not part of the repository
+/wannier_tools-master.zip
+/token.txt
+/release/local_*
+

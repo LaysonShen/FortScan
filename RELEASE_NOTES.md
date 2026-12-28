@@ -1,0 +1,30 @@
+# FortScan 1.0.0
+
+首个源码版本，面向 Windows 7 + Visual Studio 2017 v141。
+
+## 特性
+
+- 从 `main.f90` 入口扫描 Fortran 工程，生成 Markdown + JSON 接口/变量文档；
+- 支持自由格式、固定格式、`INCLUDE` 与带引号 `#include`；
+- 解析模块、过程、派生类型、`USE`、别名、`ONLY` 和通用接口；
+- 生成入口可达调用链，区分已解析、歧义、间接、类型绑定和未解析调用；
+- 记录模块变量、COMMON、SAVE 局部变量、程序级变量的读写与实参传递位置；
+- 面向检查点开发提供状态候选清单、时间命名启发式和 I/O 语句位置；
+- 单文件 C++11 实现，无第三方依赖、无网络代码、无遥测。
+
+## 构建
+
+- 打开 `FortScan.sln`，使用 `Release|x64` 或 `Release|Win32`；
+- 或运行 `build.bat`；
+- 或使用 CMake 生成 VS2017 工程。
+
+发布包不包含预编译可执行文件。
+
+## 回归
+
+- 最小 Fortran 样例；
+- 现有 `mda_adapter.f90` 适配器模块的源码扫描；
+- Wannier Tools 2.5.1 `src/` 目录的工程级扫描。
+
+详见 `README.md`。
+
