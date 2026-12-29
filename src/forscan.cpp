@@ -39,7 +39,7 @@
 
 namespace forscan {
 
-static const char* kVersion = "1.1.0";
+static const char* kVersion = "1.2.0";
 static const int kMaxIncludeDepth = 32;
 static const int kMaxInitText = 160;
 
@@ -251,6 +251,166 @@ public:
 private:
     FILE* f_;
 };
+
+static bool removeFileQuiet(const std::string& path) {
+    if (path.empty()) return true;
+#ifdef _WIN32
+    std::wstring wp = utf8ToWide(toNativeSeparators(path));
+    if (DeleteFileW(wp.c_str())) return true;
+    DWORD e = GetLastError();
+    return e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND;
+#else
+    std::string p = toNativeSeparators(path);
+    if (std::remove(p.c_str()) == 0) return true;
+    return errno == ENOENT;
+#endif
+}
+
+static bool isWindowsReservedName(const std::string& name) {
+    std::string s = lowerAscii(name);
+    size_t dot = s.find('.');
+    if (dot != std::string::npos) s = s.substr(0, dot);
+    if (s == "con" || s == "prn" || s == "aux" || s == "nul" ||
+        s == "clock$")
+        return true;
+    if (s.size() == 4 &&
+        (s.compare(0, 3, "com") == 0 || s.compare(0, 3, "lpt") == 0) &&
+        s[3] >= '1' && s[3] <= '9')
+        return true;
+    return false;
+}
+
+static std::string sanitizeSectionFileName(const std::string& title) {
+    std::string s = trim(title);
+    for (size_t i = 0; i < s.size(); ++i) {
+        unsigned char c = static_cast<unsigned char>(s[i]);
+        if (c < 0x20 || c == '<' || c == '>' || c == ':' || c == '"' ||
+            c == '/' || c == '\\' || c == '|' || c == '?' || c == '*')
+            s[i] = '_';
+    }
+    while (!s.empty() && (s[s.size() - 1] == '.' || s[s.size() - 1] == ' '))
+        s.erase(s.size() - 1);
+    if (s.empty() || s == "." || s == "..") s = "section";
+    if (isWindowsReservedName(s)) s = "_" + s;
+    return s;
+}
+
+static std::string markdownLinkText(const std::string& s) {
+    std::string r;
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '[' || s[i] == ']') r += '\\';
+        r += s[i];
+    }
+    return r;
+}
+
+static bool splitMarkdownReport(const std::string& sourcePath,
+                                const std::string& outputDir,
+                                const std::string& indexPath,
+                                size_t& sectionCount, std::string& error) {
+    sectionCount = 0;
+    error.clear();
+    std::string content;
+    std::string readError;
+    if (!readTextFile(sourcePath, content, readError)) {
+        error = "cannot read generated Markdown: " + readError;
+        return false;
+    }
+    std::vector<std::string> lines;
+    {
+        size_t start = 0;
+        for (size_t i = 0; i < content.size(); ++i) {
+            if (content[i] == '\n') {
+                std::string line = content.substr(start, i - start);
+                if (!line.empty() && line[line.size() - 1] == '\r')
+                    line.erase(line.size() - 1);
+                lines.push_back(line);
+                start = i + 1;
+            }
+        }
+        if (start < content.size()) {
+            std::string line = content.substr(start);
+            if (!line.empty() && line[line.size() - 1] == '\r')
+                line.erase(line.size() - 1);
+            lines.push_back(line);
+        }
+    }
+
+    std::set<std::string> usedNames;
+    usedNames.insert(lowerAscii(pathBaseName(indexPath)));
+    std::string preamble;
+    struct SectionInfo {
+        std::string title;
+        std::string fileName;
+    };
+    std::vector<SectionInfo> sections;
+    OutFile sectionFile;
+    bool inSection = false;
+    bool inFence = false;
+
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string& line = lines[i];
+        std::string trimmedLine = trim(line);
+        bool fenceLine =
+            startsWith(trimmedLine, "```") || startsWith(trimmedLine, "~~~");
+        if (fenceLine) inFence = !inFence;
+        if (!inFence && !fenceLine && startsWith(line, "## ")) {
+            if (inSection) sectionFile.close();
+            std::string title = trim(line.substr(3));
+            std::string base = sanitizeSectionFileName(title);
+            std::string candidate = base + ".md";
+            int suffix = 2;
+            while (usedNames.find(lowerAscii(candidate)) != usedNames.end())
+                candidate = base + " (" + std::to_string(suffix++) + ").md";
+            usedNames.insert(lowerAscii(candidate));
+            std::string path = joinPath(outputDir, candidate);
+            if (!sectionFile.open(path, true)) {
+                error = "cannot open section Markdown: " + path;
+                return false;
+            }
+            sectionFile.line(line);
+            SectionInfo info;
+            info.title = title;
+            info.fileName = candidate;
+            sections.push_back(info);
+            ++sectionCount;
+            inSection = true;
+            continue;
+        }
+        if (inSection)
+            sectionFile.line(line);
+        else {
+            preamble += line;
+            preamble += "\n";
+        }
+    }
+    if (inSection) sectionFile.close();
+
+    OutFile index;
+    if (!index.open(indexPath, true)) {
+        error = "cannot open Markdown index: " + indexPath;
+        return false;
+    }
+    if (preamble.empty()) index.line("# FortScan report");
+    else index.write(preamble);
+    if (!preamble.empty() && preamble[preamble.size() - 1] != '\n')
+        index.line();
+    index.line();
+    index.line("---");
+    index.line();
+    index.line("Each level-2 heading of this report is saved as a separate "
+               "Markdown file. The chapter files are listed below.");
+    index.line();
+    for (size_t i = 0; i < sections.size(); ++i) {
+        index.line("- [" + markdownLinkText(sections[i].title) +
+                   "](<" + sections[i].fileName + ">)");
+    }
+    if (sections.empty()) {
+        index.line();
+        index.line("No level-2 heading was found in the generated Markdown.");
+    }
+    return true;
+}
 
 static bool fileExists(const std::string& path) {
 #ifdef _WIN32
@@ -2759,13 +2919,15 @@ bool Scanner::generateReports() {
     }
     std::string mdPath = joinPath(opt.outputDir,
                                   "project_interfaces_and_variables.md");
+    std::string tempMdPath = mdPath + ".tmp";
     OutFile md;
-    if (!md.open(mdPath, true)) {
-        std::cerr << "error: cannot open report for writing: " << mdPath
+    if (!md.open(tempMdPath, true)) {
+        std::cerr << "error: cannot open temporary report for writing: "
+                  << tempMdPath
                   << "\n";
         return false;
     }
-    progress.begin(2, 2, "Markdown", procs.size() + 9, "steps");
+    progress.begin(2, 2, "Markdown", procs.size() + 10, "steps");
     writeMdHeader(md);
     progress.advance(1);
     writeMdCallTree(md);
@@ -2821,6 +2983,17 @@ bool Scanner::generateReports() {
         progress.fail("failed while writing Markdown");
         return false;
     }
+    size_t sectionCount = 0;
+    std::string splitError;
+    if (!splitMarkdownReport(tempMdPath, opt.outputDir, mdPath,
+                             sectionCount, splitError)) {
+        std::cerr << "error: failed while splitting Markdown report: "
+                  << splitError << "\n";
+        progress.fail("failed while splitting Markdown");
+        return false;
+    }
+    removeFileQuiet(tempMdPath);
+    progress.advance(1);
     if (!writeJsonReport(joinPath(opt.outputDir, "project_model.json"))) {
         progress.fail("failed while writing JSON");
         return false;

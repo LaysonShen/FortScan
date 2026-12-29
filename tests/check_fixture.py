@@ -80,17 +80,47 @@ def main() -> int:
         if "zero" in persistent:
             print("PARAMETER constant must not be a checkpoint candidate")
             return 1
-        text = (out / "project_interfaces_and_variables.md").read_text(
-            encoding="utf-8")
-        for marker in (
-            "## 2. Reachable call chain",
-            "## 7. Checkpoint-oriented state inventory",
-            "Generic interface",
-            "base_dt",
-        ):
-            if marker not in text:
+        index_path = out / "project_interfaces_and_variables.md"
+        index_text = index_path.read_text(encoding="utf-8")
+        chapters = [
+            "Contents",
+            "1. Scan summary",
+            "2. Reachable call chain",
+            "3. Modules and module interfaces",
+            "4. Derived types",
+            "5. Procedure interfaces",
+            "6. Variable index",
+            "7. Checkpoint-oriented state inventory",
+            "8. Diagnostics and unresolved references",
+            "Appendix A. Method and limitations",
+        ]
+        for title in chapters:
+            chapter_path = out / (title + ".md")
+            if not chapter_path.is_file():
+                print("chapter Markdown missing:", chapter_path.name)
+                return 1
+            chapter_text = chapter_path.read_text(encoding="utf-8")
+            if not chapter_text.lstrip("\ufeff").startswith("## " + title):
+                print("chapter heading mismatch:", title)
+                return 1
+            if ("- [{}](<{}.md>)".format(title, title)) not in index_text:
+                print("index link missing:", title)
+                return 1
+        chapter_texts = "\n".join(
+            (out / (title + ".md")).read_text(encoding="utf-8")
+            for title in chapters
+        )
+        for marker in ("Generic interface", "base_dt"):
+            if marker not in chapter_texts:
                 print("report marker missing:", marker)
                 return 1
+        md_files = {p.name for p in out.glob("*.md")}
+        if len(md_files) != len(chapters) + 1:
+            print("unexpected Markdown file count:", sorted(md_files))
+            return 1
+        if (out / "project_interfaces_and_variables.md.tmp").exists():
+            print("temporary Markdown was not removed")
+            return 1
         print("RESULT: PASS")
         return 0
     finally:

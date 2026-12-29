@@ -1,1 +1,1 @@
-1bd6a58ea06d1f8b1db1558eb4159d6d275e067ea981c12434a27e5b2f097af2  FortScan-v1.1.0-vs2017-win7-source.zip
+b706747e6fa83046e24e46017a289db35f37739a27ec341d5cbbb2e7cf697a0b  FortScan-v1.2.0-vs2017-win7-source.zip

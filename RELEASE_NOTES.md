@@ -1,4 +1,13 @@
-# FortScan 1.1.0
+# FortScan 1.2.0
+
+Markdown 输出按二级标题拆分：
+
+- 每个 `##` 章节单独保存为 Markdown 文件；
+- 文件名直接使用章节标题，例如 `1. Scan summary.md`；
+- 保留 `project_interfaces_and_variables.md` 作为章节索引；
+- `project_model.json` 保持不变。
+
+## FortScan 1.1.0
 
 新增控制台进度条：
 
