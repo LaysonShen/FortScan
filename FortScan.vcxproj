@@ -150,6 +150,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="README.md" />
+    <None Include="LICENSE" />
     <None Include="RELEASE_NOTES.md" />
     <None Include="build.bat" />
     <None Include="CMakeLists.txt" />

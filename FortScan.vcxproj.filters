@@ -21,6 +21,9 @@
     <None Include="README.md">
       <Filter>Documentation</Filter>
     </None>
+    <None Include="LICENSE">
+      <Filter>Documentation</Filter>
+    </None>
     <None Include="RELEASE_NOTES.md">
       <Filter>Documentation</Filter>
     </None>

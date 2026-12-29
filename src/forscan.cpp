@@ -16,6 +16,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <set>
@@ -38,7 +39,7 @@
 
 namespace forscan {
 
-static const char* kVersion = "1.0.1";
+static const char* kVersion = "1.1.0";
 static const int kMaxIncludeDepth = 32;
 static const int kMaxInitText = 160;
 
@@ -611,6 +612,126 @@ struct Options {
 };
 
 // ---------------------------------------------------------------------------
+// Console progress bars (ASCII, works in the Windows 7 console)
+// ---------------------------------------------------------------------------
+
+static bool progressConsole() {
+#ifdef _WIN32
+    HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+    DWORD mode = 0;
+    return h != INVALID_HANDLE_VALUE && h != NULL &&
+           GetConsoleMode(h, &mode) != 0;
+#else
+    return isatty(STDERR_FILENO) != 0;
+#endif
+}
+
+class ProgressBar {
+public:
+    ProgressBar()
+        : animated_(progressConsole()), active_(false), phase_(0), phases_(0),
+          total_(0), current_(0), lastLen_(0) {}
+
+    void begin(int phase, int phases, const std::string& name, size_t total,
+               const std::string& unit) {
+        phase_ = phase;
+        phases_ = phases;
+        name_ = name;
+        total_ = total;
+        current_ = 0;
+        unit_ = unit;
+        active_ = true;
+        lastLen_ = 0;
+        if (!animated_)
+            std::cerr << "[" << phase_ << "/" << phases_ << "] " << name_
+                      << " ...";
+        else
+            draw();
+        std::cerr.flush();
+    }
+
+    void update(size_t current) {
+        if (!active_) return;
+        if (current > total_) current = total_;
+        current_ = current;
+        if (animated_) draw();
+    }
+
+    void advance(size_t delta) {
+        if (!active_) return;
+        update(current_ + delta);
+    }
+
+    void finish(const std::string& detail = std::string()) {
+        if (!active_) return;
+        if (!animated_) {
+            std::cerr << " done";
+            if (!detail.empty()) std::cerr << " (" << detail << ")";
+            std::cerr << "\n";
+        } else {
+            current_ = total_;
+            draw();
+            std::cerr << "\n";
+        }
+        active_ = false;
+        lastLen_ = 0;
+        std::cerr.flush();
+    }
+
+    void fail(const std::string& detail = std::string()) {
+        if (!active_) return;
+        if (!animated_) {
+            std::cerr << " FAILED";
+            if (!detail.empty()) std::cerr << " (" << detail << ")";
+            std::cerr << "\n";
+        } else {
+            draw();
+            std::cerr << "\n";
+            if (!detail.empty()) std::cerr << "  ! " << detail << "\n";
+        }
+        active_ = false;
+        lastLen_ = 0;
+        std::cerr.flush();
+    }
+
+private:
+    void draw() {
+        const int barWidth = 24;
+        std::ostringstream os;
+        std::string label = name_;
+        if (label.size() > 12) label = label.substr(0, 12);
+        os << "[" << phase_ << "/" << phases_ << "] ";
+        os << std::left << std::setw(12) << label << std::right;
+        os << " [";
+        int pct = 0;
+        if (total_ > 0)
+            pct = static_cast<int>((current_ * 100) / total_);
+        if (pct > 100) pct = 100;
+        int filled = (pct * barWidth) / 100;
+        for (int i = 0; i < barWidth; ++i)
+            os << (i < filled ? '#' : '.');
+        os << "] " << std::setw(3) << pct << "%";
+        if (unit_ != "%")
+            os << " " << current_ << "/" << total_ << " " << unit_;
+        std::string line = os.str();
+        if (line.size() < lastLen_)
+            line.append(lastLen_ - line.size(), ' ');
+        std::cerr << '\r' << line << std::flush;
+        lastLen_ = line.size();
+    }
+
+    bool animated_;
+    bool active_;
+    int phase_;
+    int phases_;
+    size_t total_;
+    size_t current_;
+    size_t lastLen_;
+    std::string name_;
+    std::string unit_;
+};
+
+// ---------------------------------------------------------------------------
 // Project model and scanner
 // ---------------------------------------------------------------------------
 
@@ -634,6 +755,7 @@ public:
     int countAmbiguousCalls;
     int countIndirectCalls;
     int countIntrinsicCalls;
+    ProgressBar progress;
 
     Scanner()
         : entryFileId(-1), entryProcId(-1), countResolvedCalls(0),
@@ -2130,8 +2252,13 @@ void Scanner::resolveCallsAndVariables() {
             procs[i].kind != ProcProgram)
             globalProcIndex[procs[i].lower].push_back(static_cast<int>(i));
     }
-    for (size_t i = 0; i < procs.size(); ++i)
+    for (size_t i = 0; i < procs.size(); ++i) {
         analyzeProcedure(static_cast<int>(i));
+        if (!procs.empty())
+            progress.update(70 +
+                            static_cast<size_t>(25 * (i + 1) /
+                                                procs.size()));
+    }
 }
 
 void Scanner::buildCallerIndex() {
@@ -2209,6 +2336,7 @@ bool Scanner::run() {
         return false;
     }
     if (opt.entry.empty()) opt.entry = "main.f90";
+    progress.begin(1, 2, "Scan", 100, "%");
 
     std::vector<std::string> found;
     collectFilesRecursive(opt.inputDir, found);
@@ -2260,10 +2388,12 @@ bool Scanner::run() {
     if (entryId < 0) {
         std::cerr << "error: entry file not found: " << entry << "\n";
         std::cerr << "       use --input and --entry to point at main.f90\n";
+        progress.fail("entry file not found");
         return false;
     }
     files[entryId].isEntry = true;
     entryFileId = entryId;
+    progress.update(5);
 
     // Read every source file and pre-scan includes, so included files are
     // never mistaken for independent top-level compilation units.
@@ -2274,8 +2404,16 @@ bool Scanner::run() {
     for (size_t i = 0; i < initialFiles.size(); ++i)
         prescanIncludes(initialFiles[i], stack);
     prescanIncludes(entryId, stack);
+    progress.update(15);
 
     // Parse every non-included source file.  The entry file is always parsed.
+    int parseTotal = 0;
+    for (size_t i = 0; i < files.size(); ++i) {
+        if (!isSourceExtension(pathExtension(files[i].path))) continue;
+        if (!files[i].isIncluded || static_cast<int>(i) == entryId)
+            ++parseTotal;
+    }
+    int parseDone = 0;
     for (size_t i = 0; i < files.size(); ++i) {
         if (!files[i].isIncluded || static_cast<int>(i) == entryId) {
             if (!isSourceExtension(pathExtension(files[i].path))) continue;
@@ -2286,10 +2424,16 @@ bool Scanner::run() {
             std::vector<Stmt> expanded = expandFile(static_cast<int>(i),
                                                     expStack);
             parseTopLevel(expanded);
+            ++parseDone;
+            if (parseTotal > 0)
+                progress.update(15 +
+                                static_cast<size_t>(55 * parseDone /
+                                                   parseTotal));
         }
     }
     finalizeModuleVisibility();
     resolveGenericInterfaces();
+    progress.update(70);
 
     for (size_t i = 0; i < procs.size(); ++i) {
         if (procs[i].kind == ProcProgram && procs[i].fileId == entryId) {
@@ -2300,12 +2444,15 @@ bool Scanner::run() {
     if (entryProcId < 0) {
         std::cerr << "error: no PROGRAM unit found in entry file: "
                   << files[entryId].display << "\n";
+        progress.fail("no PROGRAM unit in entry file");
         return false;
     }
 
     resolveCallsAndVariables();
     computeReachability();
     buildCallerIndex();
+    progress.update(98);
+    progress.finish("scan complete");
     if (!generateReports()) return false;
 
     int reachableCount = 0;
@@ -2618,14 +2765,22 @@ bool Scanner::generateReports() {
                   << "\n";
         return false;
     }
+    progress.begin(2, 2, "Markdown", procs.size() + 9, "steps");
     writeMdHeader(md);
+    progress.advance(1);
     writeMdCallTree(md);
+    progress.advance(1);
     writeMdModules(md);
+    progress.advance(1);
     writeMdTypes(md);
+    progress.advance(1);
     writeMdProcedures(md);
     writeMdVariables(md);
+    progress.advance(1);
     writeMdCheckpoint(md);
+    progress.advance(1);
     writeMdDiagnostics(md);
+    progress.advance(1);
     md.line("## Appendix A. Method and limitations");
     md.line();
     md.line("This is static source analysis, not a compiler run. It parses "
@@ -2658,14 +2813,20 @@ bool Scanner::generateReports() {
     md.line("- For COMMON, declarations in each procedure are represented "
             "separately; the checkpoint section groups members by block name.");
     md.line();
+    progress.advance(1);
     bool mdOk = md.good();
     md.close();
     if (!mdOk) {
         std::cerr << "error: failed while writing report\n";
+        progress.fail("failed while writing Markdown");
         return false;
     }
-    if (!writeJsonReport(joinPath(opt.outputDir, "project_model.json")))
+    if (!writeJsonReport(joinPath(opt.outputDir, "project_model.json"))) {
+        progress.fail("failed while writing JSON");
         return false;
+    }
+    progress.advance(1);
+    progress.finish("Markdown and JSON complete");
     return true;
 }
 
@@ -3289,8 +3450,10 @@ void Scanner::writeMdProcedures(OutFile& md) {
         md.line("No procedure is reachable from the entry program.");
         md.line();
     }
-    for (size_t k = 0; k < reachable.size(); ++k)
+    for (size_t k = 0; k < reachable.size(); ++k) {
         writeMdProcedure(md, reachable[k]);
+        progress.advance(1);
+    }
     if (!other.empty()) {
         md.line("### Procedures not reachable from the entry");
         md.line();
@@ -3300,8 +3463,10 @@ void Scanner::writeMdProcedures(OutFile& md) {
                 "interfaces used through procedure pointers, or code reached "
                 "through macros/other executables.");
         md.line();
-        for (size_t k = 0; k < other.size(); ++k)
+        for (size_t k = 0; k < other.size(); ++k) {
             writeMdProcedure(md, other[k]);
+            progress.advance(1);
+        }
     }
 }
 

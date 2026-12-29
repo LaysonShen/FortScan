@@ -12,7 +12,8 @@ FortScan 是一个不依赖第三方库的 Fortran 源码扫描器，用于生�
 - 显式 `INTERFACE`、命名通用接口及其具体过程；
 - `INCLUDE` 与带引号的 `#include`；
 - 变量的读、写、作为实参传递的位置；
-- 从入口程序出发的静态可达性、未解析/间接/歧义调用。
+- 从入口程序出发的静态可达性、未解析/间接/歧义调用；
+- 控制台两阶段进度条（扫描、生成 Markdown/JSON）。
 
 输出是一份本地 Markdown 文档和一份机器可读 JSON。扫描器没有网络代码、没有遥测；源码和生成的报告只留在本机。
 
@@ -23,6 +24,7 @@ FortScan 是一个不依赖第三方库的 Fortran 源码扫描器，用于生�
 Release 包包含：
 
 - `src/forscan.cpp`：单文件 C++11 实现；
+- `LICENSE`：MIT 许可证；
 - `FortScan.sln`、`FortScan.vcxproj`、`FortScan.vcxproj.filters`：VS2017 / v141 工程；
 - `build.bat`：使用 `cl` 的替代构建脚本；
 - `CMakeLists.txt`；
@@ -89,6 +91,21 @@ solver_scan/
   project_model.json
 ```
 
+## 控制台进度条
+
+扫描器在 `stderr` 输出两个阶段：
+
+```text
+[1/2] Scan      [###############.......]  62% 30/48 files
+[2/2] Markdown  [###########...........]  45% 30/48 steps
+```
+
+- 扫描阶段：文件解析进度 + 过程调用/变量解析进度；
+- Markdown 阶段：各章节和每个过程接口的生成进度，结束时同时写出 JSON；
+- 在真实控制台中用 `\r` 原地刷新；如果 `stderr` 被重定向，则只输出阶段的开始/结束行；
+- 进度条只用 ASCII 字符，适配 Windows 7 控制台；
+- 本版本不内置 PDF 转换，Markdown 与 JSON 可直接用于后续文档处理。
+
 ## 文档结构
 
 `project_interfaces_and_variables.md` 包含：
@@ -123,6 +140,7 @@ solver_scan/
 - 从 `src/main.f90` 出发标记 249 个可达过程；
 - 解析了显式接口和命名通用接口（例如模块 `sparse` 中的 `WTParCSRMatVec` 及其具体过程）；
 - 缺少 `mpif.h`、`mkl_dss.f90` 或 ELPA/MKL 模块时，会将缺口作为诊断列出，而不是猜测其内容。
+- 两阶段进度条可在 Windows 7 控制台中原地刷新，关闭重定向时输出简洁阶段行。
 
 ## 已知边界
 
@@ -147,5 +165,4 @@ FortScan 是静态源码分析器，不是 Fortran 编译器：
 
 ## 许可证
 
-仓库当前未添加开源许可证。是否开源以及采用何种许可证由仓库所有者决定。
-
+本项目采用 MIT 许可证，详见 [LICENSE](LICENSE)。

@@ -35,6 +35,10 @@ def main() -> int:
         ]
         p = subprocess.run(cmd, cwd=str(fixture), capture_output=True, text=True)
         print(p.stdout)
+        if "[1/2] Scan" not in p.stderr or "[2/2] Markdown" not in p.stderr:
+            print(p.stderr)
+            print("progress stage markers were not emitted")
+            return 1
         if p.returncode != 0:
             print(p.stderr)
             print("scanner return code:", p.returncode)
