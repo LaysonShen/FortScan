@@ -1,4 +1,15 @@
-# FortScan 1.0.0
+# FortScan 1.0.1
+
+修复 Windows/MSVC 编译问题：
+
+- 将目录遍历使用的字符串容器改为 `vector<string>`，修复 Windows 分支中
+  `vector<wstring>::push_back(string)` 的 C2664 错误；
+- 对 MSVC 的 `_wfopen` 关闭 C4996 安全警告，并在 VS 工程与 `build.bat`
+  中同步加入 `_CRT_SECURE_NO_WARNINGS`。
+
+功能与 1.0.0 相同，未包含预编译可执行文件。
+
+## FortScan 1.0.0
 
 首个源码版本，面向 Windows 7 + Visual Studio 2017 v141。
 
@@ -27,4 +38,3 @@
 - Wannier Tools 2.5.1 `src/` 目录的工程级扫描。
 
 详见 `README.md`。
-

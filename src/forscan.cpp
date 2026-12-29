@@ -6,6 +6,10 @@
 //
 // Build: Visual Studio 2017 (v141) or any C++11 compiler.  See README.md.
 
+#if defined(_MSC_VER) && !defined(_CRT_SECURE_NO_WARNINGS)
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+
 #include <algorithm>
 #include <cerrno>
 #include <cctype>
@@ -34,7 +38,7 @@
 
 namespace forscan {
 
-static const char* kVersion = "1.0.0";
+static const char* kVersion = "1.0.1";
 static const int kMaxIncludeDepth = 32;
 static const int kMaxInitText = 160;
 
@@ -326,7 +330,7 @@ static void collectFilesRecursive(const std::string& root,
     WIN32_FIND_DATAW fd;
     HANDLE h = FindFirstFileW(pattern.c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return;
-    std::vector<std::wstring> dirs;
+    std::vector<std::string> dirs;
     do {
         std::wstring name = fd.cFileName;
         if (name == L"." || name == L"..") continue;
