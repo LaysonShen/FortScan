@@ -13,10 +13,10 @@ FortScan 是一个不依赖第三方库的 Fortran 源码扫描器，用于生�
 - `INCLUDE` 与带引号的 `#include`；
 - 变量的读、写、作为实参传递的位置；
 - 从入口程序出发的静态可达性、未解析/间接/歧义调用；
-- Markdown 按二级标题拆分为独立章节文件，文件名使用章节标题；
+- Markdown 按二级标题分区后按 10000 行上限切分，顺序编号为 `0001.md`、`0002.md` 等；
 - 控制台两阶段进度条（扫描、生成 Markdown/JSON）。
 
-输出是一组按二级标题拆分的本地 Markdown 章节文件和一份机器可读 JSON。扫描器没有网络代码、没有遥测；源码和生成的报告只留在本机。
+输出是一组顺序编号的本地 Markdown 文件和一份机器可读 JSON。扫描器没有网络代码、没有遥测；源码和生成的报告只留在本机。
 
 ## 交付内容（源码 release）
 
@@ -76,6 +76,7 @@ forscan.exe --input C:\work\solver
 - `--entry FILE` / `-e FILE`：入口文件，默认 `main.f90`；可以是文件名，也可以相对 `--input` 的路径；
 - `--output DIR` / `-o DIR`：输出目录，默认 `forscan_output`；
 - `-I DIR` / `--include-dir DIR`：额外的 `INCLUDE` 搜索目录，可重复；
+- `--max-md-lines N`：单个 Markdown 文件的最大行数，默认 `10000`，最小 `100`；
 - `--help`、`--version`。
 
 也支持位置参数：
@@ -88,18 +89,21 @@ forscan.exe C:\work\solver C:\work\solver_scan --entry src\main.f90
 
 ```text
 solver_scan/
-  project_interfaces_and_variables.md   # 章节索引
-  Contents.md
-  1. Scan summary.md
-  2. Reachable call chain.md
+  0001.md
+  0002.md
+  0003.md
   ...
-  Appendix A. Method and limitations.md
   project_model.json
 ```
 
-每个二级标题（`## ...`）会单独写入一个 Markdown 文件，文件名直接使用该章节标题；
-标题中的非法路径字符会替换为 `_`，重名时追加序号。`project_interfaces_and_variables.md`
-保留为索引，包含报告说明和指向所有章节文件的链接。
+Markdown 文件按文档顺序从 `0001.md` 开始连续编号。每个文件最多 `10000` 行
+（可用 `--max-md-lines` 调整）。生成时以二级标题 `##` 为章节边界，超长章节继续按行数
+切分；不会重复章节标题。超长表格在行边界处拆开，续片重复表头；围栏代码块会先闭合、
+再在新文件中续写，保证每个 Markdown 文件都能单独解析。
+
+工具不会自动删除输出目录中已有的 Markdown（包括旧版本的
+`project_interfaces_and_variables.md`、`1. Scan summary.md`，以及上次生成的编号文件）。
+建议每次使用新的输出目录；如果要复用目录，请先清理旧的 `.md`。
 
 ## 控制台进度条
 
@@ -111,14 +115,14 @@ solver_scan/
 ```
 
 - 扫描阶段：文件解析进度 + 过程调用/变量解析进度；
-- Markdown 阶段：各章节、每个过程接口的生成进度以及按二级标题拆分的进度，结束时同时写出 JSON；
+- Markdown 阶段：各章节、每个过程接口的生成进度以及按行数拆分的进度，结束时同时写出 JSON；
 - 在真实控制台中用 `\r` 原地刷新；如果 `stderr` 被重定向，则只输出阶段的开始/结束行；
 - 进度条只用 ASCII 字符，适配 Windows 7 控制台；
 - 本版本不内置 PDF 转换，Markdown 与 JSON 可直接用于后续文档处理。
 
 ## 文档结构
 
-`project_interfaces_and_variables.md` 是章节索引；各章节文件包含：
+顺序编号的 Markdown 文件包含：
 
 1. 扫描摘要；
 2. 从入口程序出发的可达调用链；

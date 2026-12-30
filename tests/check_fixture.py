@@ -14,6 +14,38 @@ import sys
 import tempfile
 
 
+def check_markdown_output(out: pathlib.Path, limit: int) -> bool:
+    files = sorted(out.glob("*.md"))
+    if not files:
+        print("no numbered Markdown files were generated")
+        return False
+    for number, path in enumerate(files, 1):
+        expected = "{:04d}.md".format(number)
+        if path.name != expected:
+            print("unexpected Markdown file name:", path.name,
+                  "expected:", expected)
+            return False
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        if len(lines) > limit:
+            print("Markdown line limit exceeded:", path.name, len(lines))
+            return False
+        fence_count = sum(
+            1 for line in lines if line.lstrip().startswith("```")
+        )
+        if fence_count % 2:
+            print("unbalanced code fences:", path.name)
+            return False
+        nonblank = [line for line in lines if line.strip()]
+        if nonblank and nonblank[-1].startswith("#"):
+            print("orphaned trailing heading:", path.name,
+                  nonblank[-1])
+            return False
+    if (out / "project_interfaces_and_variables.md.tmp").exists():
+        print("temporary Markdown was not removed")
+        return False
+    return True
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: python check_fixture.py <path-to-forscan>")
@@ -80,46 +112,35 @@ def main() -> int:
         if "zero" in persistent:
             print("PARAMETER constant must not be a checkpoint candidate")
             return 1
-        index_path = out / "project_interfaces_and_variables.md"
-        index_text = index_path.read_text(encoding="utf-8")
-        chapters = [
-            "Contents",
-            "1. Scan summary",
-            "2. Reachable call chain",
-            "3. Modules and module interfaces",
-            "4. Derived types",
-            "5. Procedure interfaces",
-            "6. Variable index",
-            "7. Checkpoint-oriented state inventory",
-            "8. Diagnostics and unresolved references",
-            "Appendix A. Method and limitations",
-        ]
-        for title in chapters:
-            chapter_path = out / (title + ".md")
-            if not chapter_path.is_file():
-                print("chapter Markdown missing:", chapter_path.name)
-                return 1
-            chapter_text = chapter_path.read_text(encoding="utf-8")
-            if not chapter_text.lstrip("\ufeff").startswith("## " + title):
-                print("chapter heading mismatch:", title)
-                return 1
-            if ("- [{}](<{}.md>)".format(title, title)) not in index_text:
-                print("index link missing:", title)
-                return 1
+        if not check_markdown_output(out, 10000):
+            return 1
+        default_files = sorted(out.glob("*.md"))
+        if len(default_files) < 10:
+            print("expected at least one Markdown file per chapter")
+            return 1
         chapter_texts = "\n".join(
-            (out / (title + ".md")).read_text(encoding="utf-8")
-            for title in chapters
+            path.read_text(encoding="utf-8-sig")
+            for path in default_files
         )
         for marker in ("Generic interface", "base_dt"):
             if marker not in chapter_texts:
                 print("report marker missing:", marker)
                 return 1
-        md_files = {p.name for p in out.glob("*.md")}
-        if len(md_files) != len(chapters) + 1:
-            print("unexpected Markdown file count:", sorted(md_files))
+
+        small_out = out / "limit200"
+        small_cmd = cmd[:]
+        small_cmd[small_cmd.index("--output") + 1] = str(small_out)
+        small_cmd += ["--max-md-lines", "200"]
+        small = subprocess.run(small_cmd, cwd=str(fixture),
+                               capture_output=True, text=True)
+        if small.returncode != 0:
+            print(small.stderr)
+            print("small-limit scanner return code:", small.returncode)
             return 1
-        if (out / "project_interfaces_and_variables.md.tmp").exists():
-            print("temporary Markdown was not removed")
+        if not check_markdown_output(small_out, 200):
+            return 1
+        if len(list(small_out.glob("*.md"))) <= len(default_files):
+            print("smaller line limit did not split Markdown further")
             return 1
         print("RESULT: PASS")
         return 0

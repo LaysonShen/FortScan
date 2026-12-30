@@ -39,7 +39,7 @@
 
 namespace forscan {
 
-static const char* kVersion = "1.2.0";
+static const char* kVersion = "1.3.0";
 static const int kMaxIncludeDepth = 32;
 static const int kMaxInitText = 160;
 
@@ -266,50 +266,250 @@ static bool removeFileQuiet(const std::string& path) {
 #endif
 }
 
-static bool isWindowsReservedName(const std::string& name) {
-    std::string s = lowerAscii(name);
-    size_t dot = s.find('.');
-    if (dot != std::string::npos) s = s.substr(0, dot);
-    if (s == "con" || s == "prn" || s == "aux" || s == "nul" ||
-        s == "clock$")
-        return true;
-    if (s.size() == 4 &&
-        (s.compare(0, 3, "com") == 0 || s.compare(0, 3, "lpt") == 0) &&
-        s[3] >= '1' && s[3] <= '9')
-        return true;
-    return false;
+static bool markdownFenceOpen(const std::string& line, char& marker,
+                              size_t& runLength) {
+    std::string t = trim(line);
+    if (t.size() < 3) return false;
+    char c = t[0];
+    if (c != '`' && c != '~') return false;
+    size_t n = 0;
+    while (n < t.size() && t[n] == c) ++n;
+    if (n < 3) return false;
+    marker = c;
+    runLength = n;
+    return true;
 }
 
-static std::string sanitizeSectionFileName(const std::string& title) {
-    std::string s = trim(title);
-    for (size_t i = 0; i < s.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < 0x20 || c == '<' || c == '>' || c == ':' || c == '"' ||
-            c == '/' || c == '\\' || c == '|' || c == '?' || c == '*')
-            s[i] = '_';
+static bool markdownFenceClose(const std::string& line, char marker,
+                               size_t minRunLength) {
+    std::string t = trim(line);
+    if (t.size() < minRunLength || t[0] != marker) return false;
+    size_t n = 0;
+    while (n < t.size() && t[n] == marker) ++n;
+    if (n < minRunLength) return false;
+    for (size_t i = n; i < t.size(); ++i) {
+        if (!std::isspace(static_cast<unsigned char>(t[i]))) return false;
     }
-    while (!s.empty() && (s[s.size() - 1] == '.' || s[s.size() - 1] == ' '))
-        s.erase(s.size() - 1);
-    if (s.empty() || s == "." || s == "..") s = "section";
-    if (isWindowsReservedName(s)) s = "_" + s;
-    return s;
+    return true;
 }
 
-static std::string markdownLinkText(const std::string& s) {
-    std::string r;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] == '[' || s[i] == ']') r += '\\';
-        r += s[i];
+static bool markdownTableSeparator(const std::string& line) {
+    std::string t = trim(line);
+    if (t.size() < 3) return false;
+    bool hasPipe = false;
+    bool hasDash = false;
+    for (size_t i = 0; i < t.size(); ++i) {
+        char c = t[i];
+        if (c == '|')
+            hasPipe = true;
+        else if (c == '-')
+            hasDash = true;
+        else if (c != ':' && c != ' ' && c != '\t')
+            return false;
     }
-    return r;
+    return hasPipe && hasDash;
+}
+
+static bool markdownTableStart(const std::vector<std::string>& lines,
+                               size_t i, size_t end) {
+    if (i + 1 >= end) return false;
+    if (!startsWith(trim(lines[i]), "|")) return false;
+    return markdownTableSeparator(lines[i + 1]);
+}
+
+static bool markdownHeadingLine(const std::string& line) {
+    size_t n = 0;
+    while (n < line.size() && line[n] == '#') ++n;
+    return n >= 1 && n <= 6 && n < line.size() && line[n] == ' ';
+}
+
+class NumberedMarkdownWriter {
+public:
+    NumberedMarkdownWriter(const std::string& outputDir, size_t maxLines)
+        : outputDir_(outputDir), maxLines_(maxLines), fileCount_(0),
+          pendingActive_(false) {}
+
+    bool addBlock(const std::vector<std::string>& block) {
+        if (block.empty()) return true;
+        if (block.size() > maxLines_) {
+            error_ = "structural block is larger than the Markdown line limit";
+            return false;
+        }
+        bool singleLine = block.size() == 1;
+        if (singleLine && markdownHeadingLine(block[0])) {
+            pending_.insert(pending_.end(), block.begin(), block.end());
+            pendingActive_ = true;
+            return true;
+        }
+        if (singleLine && pendingActive_ && trim(block[0]).empty()) {
+            pending_.insert(pending_.end(), block.begin(), block.end());
+            return true;
+        }
+        if (pendingActive_) {
+            if (pending_.size() + block.size() > maxLines_) {
+                error_ = "heading group is larger than the Markdown line limit";
+                return false;
+            }
+            if (!current_.empty() &&
+                current_.size() + pending_.size() + block.size() >
+                    maxLines_) {
+                if (!flush()) return false;
+            }
+            current_.insert(current_.end(), pending_.begin(),
+                            pending_.end());
+            pending_.clear();
+            pendingActive_ = false;
+        }
+        if (!current_.empty() &&
+            current_.size() + block.size() > maxLines_) {
+            if (!flush()) return false;
+        }
+        current_.insert(current_.end(), block.begin(), block.end());
+        return true;
+    }
+
+    bool finishChapter() {
+        if (!pending_.empty()) {
+            if (pending_.size() > maxLines_) {
+                error_ = "heading group is larger than the Markdown line limit";
+                return false;
+            }
+            if (!current_.empty() &&
+                current_.size() + pending_.size() > maxLines_) {
+                if (!flush()) return false;
+            }
+            current_.insert(current_.end(), pending_.begin(),
+                            pending_.end());
+            pending_.clear();
+            pendingActive_ = false;
+        }
+        return flush();
+    }
+    size_t fileCount() const { return fileCount_; }
+    const std::string& error() const { return error_; }
+
+private:
+    bool flush() {
+        if (current_.empty()) return true;
+        std::ostringstream os;
+        os << std::setw(4) << std::setfill('0') << (fileCount_ + 1)
+           << ".md";
+        std::string name = os.str();
+        std::string path = joinPath(outputDir_, name);
+        OutFile file;
+        if (!file.open(path, true)) {
+            error_ = "cannot open numbered Markdown file: " + path;
+            return false;
+        }
+        for (size_t i = 0; i < current_.size(); ++i)
+            file.line(current_[i]);
+        bool ok = file.good();
+        file.close();
+        if (!ok) {
+            error_ = "failed while writing numbered Markdown file: " + path;
+            return false;
+        }
+        ++fileCount_;
+        current_.clear();
+        return true;
+    }
+
+    std::string outputDir_;
+    size_t maxLines_;
+    size_t fileCount_;
+    std::vector<std::string> current_;
+    std::vector<std::string> pending_;
+    bool pendingActive_;
+    std::string error_;
+};
+
+static bool addMarkdownRange(const std::vector<std::string>& lines,
+                             size_t begin, size_t end, size_t maxLines,
+                             NumberedMarkdownWriter& writer) {
+    if (maxLines < 8) return false;
+    size_t blockLimit = maxLines - 2;
+    size_t i = begin;
+    while (i < end) {
+        if (markdownTableStart(lines, i, end)) {
+            size_t j = i + 2;
+            while (j < end && startsWith(trim(lines[j]), "|")) ++j;
+            size_t tableLines = j - i;
+            if (tableLines <= blockLimit) {
+                std::vector<std::string> block(lines.begin() + i,
+                                               lines.begin() + j);
+                if (!writer.addBlock(block)) return false;
+            } else {
+                size_t rowsPerPiece = blockLimit - 2;
+                for (size_t row = i + 2; row < j; row += rowsPerPiece) {
+                    size_t rowEnd = row + rowsPerPiece;
+                    if (rowEnd > j) rowEnd = j;
+                    std::vector<std::string> block;
+                    block.push_back(lines[i]);
+                    block.push_back(lines[i + 1]);
+                    block.insert(block.end(), lines.begin() + row,
+                                 lines.begin() + rowEnd);
+                    if (!writer.addBlock(block)) return false;
+                }
+            }
+            i = j;
+            continue;
+        }
+
+        char marker = 0;
+        size_t fenceLength = 0;
+        if (markdownFenceOpen(lines[i], marker, fenceLength)) {
+            size_t j = i + 1;
+            bool closed = false;
+            while (j < end) {
+                if (markdownFenceClose(lines[j], marker, fenceLength)) {
+                    closed = true;
+                    ++j;
+                    break;
+                }
+                ++j;
+            }
+            if (j - i <= blockLimit) {
+                std::vector<std::string> block(lines.begin() + i,
+                                               lines.begin() + j);
+                if (!writer.addBlock(block)) return false;
+            } else {
+                size_t maxCodeLines = blockLimit - 2;
+                size_t contentEnd = closed ? j - 1 : j;
+                std::string closeLine =
+                    closed ? lines[j - 1]
+                           : std::string(fenceLength, marker);
+                for (size_t p = i + 1; p < contentEnd;
+                     p += maxCodeLines) {
+                    size_t pieceEnd = p + maxCodeLines;
+                    if (pieceEnd > contentEnd) pieceEnd = contentEnd;
+                    std::vector<std::string> block;
+                    block.push_back(lines[i]);
+                    block.insert(block.end(), lines.begin() + p,
+                                 lines.begin() + pieceEnd);
+                    block.push_back(closeLine);
+                    if (!writer.addBlock(block)) return false;
+                }
+            }
+            i = j;
+            continue;
+        }
+
+        std::vector<std::string> block(1, lines[i]);
+        if (!writer.addBlock(block)) return false;
+        ++i;
+    }
+    return writer.finishChapter();
 }
 
 static bool splitMarkdownReport(const std::string& sourcePath,
-                                const std::string& outputDir,
-                                const std::string& indexPath,
-                                size_t& sectionCount, std::string& error) {
-    sectionCount = 0;
+                                const std::string& outputDir, size_t maxLines,
+                                size_t& fileCount, std::string& error) {
+    fileCount = 0;
     error.clear();
+    if (maxLines < 4) {
+        error = "Markdown line limit is too small";
+        return false;
+    }
     std::string content;
     std::string readError;
     if (!readTextFile(sourcePath, content, readError)) {
@@ -336,78 +536,59 @@ static bool splitMarkdownReport(const std::string& sourcePath,
         }
     }
 
-    std::set<std::string> usedNames;
-    usedNames.insert(lowerAscii(pathBaseName(indexPath)));
-    std::string preamble;
-    struct SectionInfo {
-        std::string title;
-        std::string fileName;
-    };
-    std::vector<SectionInfo> sections;
-    OutFile sectionFile;
-    bool inSection = false;
+    std::vector<size_t> h2Starts;
     bool inFence = false;
+    char fenceMarker = 0;
+    size_t fenceRunLength = 0;
 
     for (size_t i = 0; i < lines.size(); ++i) {
-        const std::string& line = lines[i];
-        std::string trimmedLine = trim(line);
-        bool fenceLine =
-            startsWith(trimmedLine, "```") || startsWith(trimmedLine, "~~~");
-        if (fenceLine) inFence = !inFence;
-        if (!inFence && !fenceLine && startsWith(line, "## ")) {
-            if (inSection) sectionFile.close();
-            std::string title = trim(line.substr(3));
-            std::string base = sanitizeSectionFileName(title);
-            std::string candidate = base + ".md";
-            int suffix = 2;
-            while (usedNames.find(lowerAscii(candidate)) != usedNames.end())
-                candidate = base + " (" + std::to_string(suffix++) + ").md";
-            usedNames.insert(lowerAscii(candidate));
-            std::string path = joinPath(outputDir, candidate);
-            if (!sectionFile.open(path, true)) {
-                error = "cannot open section Markdown: " + path;
+        if (inFence) {
+            if (markdownFenceClose(lines[i], fenceMarker,
+                                   fenceRunLength))
+                inFence = false;
+        } else {
+            char marker = 0;
+            size_t runLength = 0;
+            if (markdownFenceOpen(lines[i], marker, runLength)) {
+                inFence = true;
+                fenceMarker = marker;
+                fenceRunLength = runLength;
+            } else if (startsWith(lines[i], "## ")) {
+                h2Starts.push_back(i);
+            }
+        }
+    }
+
+    NumberedMarkdownWriter writer(outputDir, maxLines);
+    if (h2Starts.empty()) {
+        if (!addMarkdownRange(lines, 0, lines.size(), maxLines, writer)) {
+            error = writer.error();
+            if (error.empty()) error = "failed while splitting Markdown";
+            return false;
+        }
+    } else {
+        size_t firstEnd =
+            h2Starts.size() > 1 ? h2Starts[1] : lines.size();
+        if (!addMarkdownRange(lines, 0, firstEnd, maxLines, writer)) {
+            error = writer.error();
+            if (error.empty()) error = "failed while splitting Markdown";
+            return false;
+        }
+        for (size_t k = 1; k < h2Starts.size(); ++k) {
+            size_t begin = h2Starts[k];
+            size_t end =
+                k + 1 < h2Starts.size() ? h2Starts[k + 1] : lines.size();
+            if (!addMarkdownRange(lines, begin, end, maxLines, writer)) {
+                error = writer.error();
+                if (error.empty()) error = "failed while splitting Markdown";
                 return false;
             }
-            sectionFile.line(line);
-            SectionInfo info;
-            info.title = title;
-            info.fileName = candidate;
-            sections.push_back(info);
-            ++sectionCount;
-            inSection = true;
-            continue;
-        }
-        if (inSection)
-            sectionFile.line(line);
-        else {
-            preamble += line;
-            preamble += "\n";
         }
     }
-    if (inSection) sectionFile.close();
-
-    OutFile index;
-    if (!index.open(indexPath, true)) {
-        error = "cannot open Markdown index: " + indexPath;
+    fileCount = writer.fileCount();
+    if (fileCount == 0) {
+        error = "generated Markdown was empty";
         return false;
-    }
-    if (preamble.empty()) index.line("# FortScan report");
-    else index.write(preamble);
-    if (!preamble.empty() && preamble[preamble.size() - 1] != '\n')
-        index.line();
-    index.line();
-    index.line("---");
-    index.line();
-    index.line("Each level-2 heading of this report is saved as a separate "
-               "Markdown file. The chapter files are listed below.");
-    index.line();
-    for (size_t i = 0; i < sections.size(); ++i) {
-        index.line("- [" + markdownLinkText(sections[i].title) +
-                   "](<" + sections[i].fileName + ">)");
-    }
-    if (sections.empty()) {
-        index.line();
-        index.line("No level-2 heading was found in the generated Markdown.");
     }
     return true;
 }
@@ -768,7 +949,8 @@ struct Options {
     std::string outputDir;
     std::string entry;
     std::vector<std::string> includeDirs;
-    Options() {}
+    size_t maxMdLines;
+    Options() : maxMdLines(10000) {}
 };
 
 // ---------------------------------------------------------------------------
@@ -915,13 +1097,15 @@ public:
     int countAmbiguousCalls;
     int countIndirectCalls;
     int countIntrinsicCalls;
+    size_t markdownFileCount;
     ProgressBar progress;
 
     Scanner()
         : entryFileId(-1), entryProcId(-1), countResolvedCalls(0),
           countUnresolvedCalls(0), countInterfacesSkipped(0),
           countPreprocessorLines(0), countAmbiguousCalls(0),
-          countIndirectCalls(0), countIntrinsicCalls(0) {}
+          countIndirectCalls(0), countIntrinsicCalls(0),
+          markdownFileCount(0) {}
 
     bool run();
 
@@ -2624,10 +2808,9 @@ bool Scanner::run() {
               << ", procedures: " << procs.size()
               << ", variables: " << vars.size()
               << ", reachable procedures: " << reachableCount << "\n";
-    std::cout << "  report: "
-              << joinPath(opt.outputDir,
-                          "project_interfaces_and_variables.md")
-              << "\n";
+    std::cout << "  markdown: " << opt.outputDir << " ("
+              << markdownFileCount << " numbered files, max "
+              << opt.maxMdLines << " lines each)\n";
     return true;
 }
 
@@ -2917,9 +3100,8 @@ bool Scanner::generateReports() {
                   << normalizeDisplayPath(opt.outputDir) << "\n";
         return false;
     }
-    std::string mdPath = joinPath(opt.outputDir,
-                                  "project_interfaces_and_variables.md");
-    std::string tempMdPath = mdPath + ".tmp";
+    std::string tempMdPath =
+        joinPath(opt.outputDir, "project_interfaces_and_variables.md.tmp");
     OutFile md;
     if (!md.open(tempMdPath, true)) {
         std::cerr << "error: cannot open temporary report for writing: "
@@ -2983,15 +3165,16 @@ bool Scanner::generateReports() {
         progress.fail("failed while writing Markdown");
         return false;
     }
-    size_t sectionCount = 0;
+    size_t fileCount = 0;
     std::string splitError;
-    if (!splitMarkdownReport(tempMdPath, opt.outputDir, mdPath,
-                             sectionCount, splitError)) {
+    if (!splitMarkdownReport(tempMdPath, opt.outputDir, opt.maxMdLines,
+                             fileCount, splitError)) {
         std::cerr << "error: failed while splitting Markdown report: "
                   << splitError << "\n";
         progress.fail("failed while splitting Markdown");
         return false;
     }
+    markdownFileCount = fileCount;
     removeFileQuiet(tempMdPath);
     progress.advance(1);
     if (!writeJsonReport(joinPath(opt.outputDir, "project_model.json"))) {
@@ -4491,8 +4674,13 @@ static void printUsage() {
         << "  -I, --include-dir DIR\n"
         << "                     Extra INCLUDE/#include search directory\n"
         << "                     (may be repeated).\n"
+        << "      --max-md-lines N\n"
+        << "                     Maximum lines per numbered Markdown file\n"
+        << "                     (default: 10000, minimum: 100).\n"
         << "      --help         Show this help.\n"
         << "      --version      Show the version.\n\n"
+        << "Markdown output is numbered 0001.md, 0002.md, ... and each\n"
+        << "file is limited to --max-md-lines lines.\n\n"
         << "The report is local-only and contains no network functionality.\n";
 }
 
@@ -4543,6 +4731,30 @@ static int runFromArgs(const std::vector<std::string>& args) {
         }
         if (a.size() > 2 && a.compare(0, 2, "-I") == 0) {
             opt.includeDirs.push_back(a.substr(2));
+            continue;
+        }
+        if (a == "--max-md-lines" ||
+            (a.size() >= 15 && a.compare(0, 15, "--max-md-lines=") == 0)) {
+            std::string value;
+            if (a == "--max-md-lines") {
+                if (i + 1 >= args.size()) {
+                    std::cerr << "error: --max-md-lines requires a number\n";
+                    return 2;
+                }
+                value = args[++i];
+            } else {
+                value = a.substr(15);
+            }
+            errno = 0;
+            char* end = NULL;
+            unsigned long parsed = std::strtoul(value.c_str(), &end, 10);
+            if (value.empty() || errno != 0 || end == NULL || *end != '\0' ||
+                parsed < 100) {
+                std::cerr
+                    << "error: --max-md-lines must be a number >= 100\n";
+                return 2;
+            }
+            opt.maxMdLines = static_cast<size_t>(parsed);
             continue;
         }
         if (!a.empty() && a[0] == '-') {
