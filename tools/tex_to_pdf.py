@@ -3,7 +3,9 @@
 
 The script deliberately does not build one giant TeX document.  Each .tex
 file is compiled by itself to reduce LaTeX memory use, then the resulting
-PDFs are included in order by a small pdfpages wrapper.
+PDFs are merged in order with pypdf (or PyPDF2).  pypdf is used instead of
+pdfpages because it preserves each source page's size and rotation, such
+as landscape table pages.
 """
 
 import argparse
@@ -75,6 +77,38 @@ def page_count_from_log(log_path):
     match = re.search(r"Output written on .*?\((\d+) pages?", log,
                       re.DOTALL)
     return int(match.group(1)) if match else None
+
+
+def merge_pdfs(piece_pdfs, output_pdf):
+    try:
+        try:
+            from pypdf import PdfReader, PdfWriter
+        except ImportError:
+            from PyPDF2 import PdfReader, PdfWriter
+    except ImportError:
+        pdfunite = shutil.which("pdfunite")
+        if pdfunite:
+            result = subprocess.run(
+                [pdfunite] + [str(p) for p in piece_pdfs] +
+                [str(output_pdf)],
+                capture_output=True, text=True,
+                encoding="utf-8", errors="replace")
+            if result.returncode != 0:
+                return False, "pdfunite failed"
+            return True, ""
+        return False, (
+            "Python package pypdf is required to merge PDFs while "
+            "preserving landscape pages. Install it with: "
+            "python -m pip install pypdf")
+
+    writer = PdfWriter()
+    for pdf_path in piece_pdfs:
+        reader = PdfReader(str(pdf_path))
+        for page in reader.pages:
+            writer.add_page(page)
+    with output_pdf.open("wb") as handle:
+        writer.write(handle)
+    return True, ""
 
 
 def main():
@@ -150,7 +184,7 @@ def main():
                   tex_file.name)
             return 1
         compile_tex = build_dir / tex_file.name
-        compile_tex.write_text(injected, encoding="utf-8", newline="\n")
+        compile_tex.write_text(injected, encoding="utf-8")
         print("[{}/{}] compiling {}".format(
             index, len(tex_files), tex_file.name))
         result = run_tex(
@@ -177,37 +211,14 @@ def main():
         next_page += page_count
         piece_pdfs.append(expected_pdf)
 
-    merge_tex = build_dir / "merge.tex"
-    wrapper = [
-        "\\documentclass[a4paper]{article}\n",
-        "\\usepackage{pdfpages}\n",
-        "\\pagestyle{empty}\n",
-        "\\begin{document}\n",
-    ]
-    for pdf in piece_pdfs:
-        wrapper.append(
-            "\\includepdf[pages=-,noautoscale]{{{}}}\n".format(pdf.name))
-    wrapper.append("\\end{document}\n")
-    merge_tex.write_text("".join(wrapper), encoding="utf-8", newline="\n")
-
     print("merging {} PDFs".format(len(piece_pdfs)))
-    merge_result = run_tex(
-        engine_path,
-        [
-            "-interaction=nonstopmode",
-            "-halt-on-error",
-            "-file-line-error",
-            "merge.tex",
-        ],
-        build_dir)
-    merged_pdf = build_dir / "merge.pdf"
-    if merge_result.returncode != 0 or not merged_pdf.is_file():
-        print_failure("error: PDF merge failed", merge_result)
+    merged_ok, merge_error = merge_pdfs(piece_pdfs, output_pdf)
+    if not merged_ok:
+        print("error: PDF merge failed")
+        if merge_error:
+            print("       " + merge_error)
         print("       build directory was kept:", build_dir)
         return 1
-
-    if merged_pdf.resolve() != output_pdf.resolve():
-        shutil.copyfile(str(merged_pdf), str(output_pdf))
     print("done: {}".format(output_pdf))
     print("build files kept in: {}".format(build_dir))
     return 0

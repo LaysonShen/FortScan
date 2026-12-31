@@ -1,4 +1,14 @@
-# FortScan 1.4.0
+# FortScan 1.4.1
+
+修复 TeX → PDF 工具在大型报告上的问题：
+
+- 解除 LaTeX `itemize` 的深层嵌套限制，支持最多 20 层嵌套列表；
+- 所有 `longtable` 表格所在页面改为横向排版；
+- 用 `pypdf`（或 `PyPDF2`）合并分片 PDF，保留每页的尺寸和方向；
+- 修复 `Path.write_text(..., newline=...)` 对 Python 3.8 及更早版本的兼容性；
+- 合并后的 PDF 页码仍保持连续。
+
+## FortScan 1.4.0
 
 新增 Markdown → TeX → PDF 辅助工具：
 

@@ -32,7 +32,8 @@ Release 包包含：
 - `CMakeLists.txt`；
 - `tests/fixture/`：最小 Fortran 样例；
 - `tests/check_fixture.py`：可选的回归脚本；
-- `tools/pandoc-template.tex`、`tools/md_to_tex.py`、`tools/tex_to_pdf.py`：
+- `tools/pandoc-template.tex`、`tools/md_to_tex.py`、`tools/tex_to_pdf.py`、
+  `tools/requirements.txt`：
   Markdown → TeX → PDF 辅助工具。
 
 ## 编译（Windows 7 + VS2017 v141）
@@ -145,8 +146,12 @@ Markdown 文件按文档顺序从 `0001.md` 开始连续编号。每个文件最
 ## Markdown → TeX → PDF 工具
 
 `tools/` 下提供一套可选流程，分别处理 Markdown 批量转 TeX 和 TeX 分片
-编译成册。它需要本机已安装 Python 3、Pandoc 和 LaTeX 引擎（MiKTeX 或
-TeX Live）；合并步骤还需要 `pdfpages` 宏包（MiKTeX 通常会自动安装）。
+编译成册。它需要本机已安装 Python 3.7+、Pandoc 和 LaTeX 引擎（MiKTeX 或
+TeX Live）；合并步骤还需要 Python 包 `pypdf`，可执行：
+
+```bat
+python -m pip install -r tools\requirements.txt
+```
 
 先批量转换编号 Markdown：
 
@@ -165,8 +170,11 @@ python tools\tex_to_pdf.py --input forscan_output\tex --output forscan_output\re
 - 默认引擎为自动探测（优先 `xelatex`，其次 `lualatex`、`pdflatex`），也可用
   `--engine xelatex` 明确指定；
 - 模板关闭 Pandoc 代码高亮，生成的每个 `.tex` 都是可独立编译的完整文档；
+- 模板允许最多 20 层嵌套列表，并使用带横向页的 `longtable` 布局；
+  因此**每个包含表格的页面会单独转为横向页**，表格前后会新增分页；
 - 编译脚本逐个编译 `.tex`，再把各片 PDF 按顺序合并，避免一次性载入完整大文档；
   **每个分片会从新的一页开始，分片末尾可能有空白**，这是分片编译的取舍；
+- 合并由 `pypdf`（或 `PyPDF2`）完成，保留分片中的横向表格页和连续页码；
 - 脚本会在每个分片编译时续接页码，最终 PDF 的页码连续；
 - 中间文件和日志保存在 `--build-dir`（默认 `<input>/_tex_build`）中；
 - 编号 Markdown 拆分逻辑不会改变；旧的非编号 `.md` 仍不会被自动删除。
@@ -187,8 +195,8 @@ python tools\tex_to_pdf.py --input forscan_output\tex --output forscan_output\re
 - 解析了显式接口和命名通用接口（例如模块 `sparse` 中的 `WTParCSRMatVec` 及其具体过程）；
 - 缺少 `mpif.h`、`mkl_dss.f90` 或 ELPA/MKL 模块时，会将缺口作为诊断列出，而不是猜测其内容。
 - 两阶段进度条可在 Windows 7 控制台中原地刷新，关闭重定向时输出简洁阶段行。
-- `tools/md_to_tex.py` 和 `tools/tex_to_pdf.py` 已用 Pandoc 3.1.3、XeLaTeX
-  与 pdfLaTeX 验证，合并后的 PDF 页码连续。
+- `tools/md_to_tex.py` 和 `tools/tex_to_pdf.py` 已用 Pandoc 3.1.3、XeLaTeX、
+  pdfLaTeX 和 pypdf 验证：深层列表可编译，表格页横向，合并后的 PDF 页码连续。
 
 ## 已知边界
 

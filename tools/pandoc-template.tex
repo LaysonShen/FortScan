@@ -27,6 +27,11 @@
 \usepackage{longtable,booktabs,array}
 \usepackage{calc}
 \usepackage{etoolbox}
+\usepackage{pdflscape}
+\usepackage{enumitem}
+\setlistdepth{20}
+\renewlist{itemize}{itemize}{20}
+\setlist[itemize]{label=\textbullet}
 \usepackage{graphicx}
 \usepackage{xcolor}
 \usepackage{hyperref}
@@ -36,6 +41,11 @@
 \makeatletter
 \patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
 \makeatother
+
+% Pandoc emits long tables as longtable environments.  Rotate every table
+% page into landscape orientation so wide tables get the full page width.
+\BeforeBeginEnvironment{longtable}{\begin{landscape}}
+\AfterEndEnvironment{longtable}{\end{landscape}}
 \providecommand{\tightlist}{%
   \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
 

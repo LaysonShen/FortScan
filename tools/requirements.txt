@@ -1,0 +1,2 @@
+# Python dependency for the PDF merge step in tools/tex_to_pdf.py.
+pypdf>=4
