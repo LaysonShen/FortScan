@@ -1,7 +1,7 @@
 @echo off
 setlocal
 
-rem FortScan 1.3.0 - build from a VS2017 Native Tools Command Prompt.
+rem FortScan 1.4.0 - build from a VS2017 Native Tools Command Prompt.
 rem The release archive contains no prebuilt executable.
 
 where cl >nul 2>nul

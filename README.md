@@ -15,6 +15,7 @@ FortScan 是一个不依赖第三方库的 Fortran 源码扫描器，用于生�
 - 从入口程序出发的静态可达性、未解析/间接/歧义调用；
 - Markdown 按二级标题分区后按 10000 行上限切分，顺序编号为 `0001.md`、`0002.md` 等；
 - 控制台两阶段进度条（扫描、生成 Markdown/JSON）。
+- 附带 Markdown → TeX 批量转换和分片 TeX 编译合并 PDF 的脚本与 Pandoc 模板。
 
 输出是一组顺序编号的本地 Markdown 文件和一份机器可读 JSON。扫描器没有网络代码、没有遥测；源码和生成的报告只留在本机。
 
@@ -30,7 +31,9 @@ Release 包包含：
 - `build.bat`：使用 `cl` 的替代构建脚本；
 - `CMakeLists.txt`；
 - `tests/fixture/`：最小 Fortran 样例；
-- `tests/check_fixture.py`：可选的回归脚本。
+- `tests/check_fixture.py`：可选的回归脚本；
+- `tools/pandoc-template.tex`、`tools/md_to_tex.py`、`tools/tex_to_pdf.py`：
+  Markdown → TeX → PDF 辅助工具。
 
 ## 编译（Windows 7 + VS2017 v141）
 
@@ -118,7 +121,7 @@ Markdown 文件按文档顺序从 `0001.md` 开始连续编号。每个文件最
 - Markdown 阶段：各章节、每个过程接口的生成进度以及按行数拆分的进度，结束时同时写出 JSON；
 - 在真实控制台中用 `\r` 原地刷新；如果 `stderr` 被重定向，则只输出阶段的开始/结束行；
 - 进度条只用 ASCII 字符，适配 Windows 7 控制台；
-- 本版本不内置 PDF 转换，Markdown 与 JSON 可直接用于后续文档处理。
+- 扫描器本身不内置 PDF 转换；`tools/` 提供可选的 Markdown → TeX → PDF 流程。
 
 ## 文档结构
 
@@ -139,6 +142,35 @@ Markdown 文件按文档顺序从 `0001.md` 开始连续编号。每个文件最
 
 报告中每个变量都带有声明位置、所属模块/过程、类型、维度、属性、读写/实参使用位置。`project_model.json` 是同一模型的结构化版本，可供后续脚本或二次开发工具使用。
 
+## Markdown → TeX → PDF 工具
+
+`tools/` 下提供一套可选流程，分别处理 Markdown 批量转 TeX 和 TeX 分片
+编译成册。它需要本机已安装 Python 3、Pandoc 和 LaTeX 引擎（MiKTeX 或
+TeX Live）；合并步骤还需要 `pdfpages` 宏包（MiKTeX 通常会自动安装）。
+
+先批量转换编号 Markdown：
+
+```bat
+python tools\md_to_tex.py --input forscan_output --output forscan_output\tex
+```
+
+再逐片编译并合并成单个 PDF：
+
+```bat
+python tools\tex_to_pdf.py --input forscan_output\tex --output forscan_output\report.pdf
+```
+
+- 默认只处理 `0001.md`/`0001.tex` 这类数字文件；可用 `--all-md`、`--all-tex`
+  处理任意名称；
+- 默认引擎为自动探测（优先 `xelatex`，其次 `lualatex`、`pdflatex`），也可用
+  `--engine xelatex` 明确指定；
+- 模板关闭 Pandoc 代码高亮，生成的每个 `.tex` 都是可独立编译的完整文档；
+- 编译脚本逐个编译 `.tex`，再把各片 PDF 按顺序合并，避免一次性载入完整大文档；
+  **每个分片会从新的一页开始，分片末尾可能有空白**，这是分片编译的取舍；
+- 脚本会在每个分片编译时续接页码，最终 PDF 的页码连续；
+- 中间文件和日志保存在 `--build-dir`（默认 `<input>/_tex_build`）中；
+- 编号 Markdown 拆分逻辑不会改变；旧的非编号 `.md` 仍不会被自动删除。
+
 ## 验证情况
 
 已用最小样例验证检查点状态、include、模块变量和形参，包括：
@@ -155,6 +187,8 @@ Markdown 文件按文档顺序从 `0001.md` 开始连续编号。每个文件最
 - 解析了显式接口和命名通用接口（例如模块 `sparse` 中的 `WTParCSRMatVec` 及其具体过程）；
 - 缺少 `mpif.h`、`mkl_dss.f90` 或 ELPA/MKL 模块时，会将缺口作为诊断列出，而不是猜测其内容。
 - 两阶段进度条可在 Windows 7 控制台中原地刷新，关闭重定向时输出简洁阶段行。
+- `tools/md_to_tex.py` 和 `tools/tex_to_pdf.py` 已用 Pandoc 3.1.3、XeLaTeX
+  与 pdfLaTeX 验证，合并后的 PDF 页码连续。
 
 ## 已知边界
 

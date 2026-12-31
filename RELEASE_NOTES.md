@@ -1,4 +1,15 @@
-# FortScan 1.3.0
+# FortScan 1.4.0
+
+新增 Markdown → TeX → PDF 辅助工具：
+
+- `tools/pandoc-template.tex`：完整的 Pandoc LaTeX 模板；
+- `tools/md_to_tex.py`：把编号 Markdown 批量转换为独立 `.tex` 文件；
+- `tools/tex_to_pdf.py`：逐个用 LaTeX 编译 `.tex`，再用 `pdfpages` 合并为单个 PDF；
+- 分片独立编译，避免一次载入完整大文档；分片边界会自然另起一页；
+- 各分片页码由编译脚本连续编号，合并后的 PDF 页码连续；
+- 支持 `xelatex`、`lualatex`、`pdflatex`，默认自动探测。
+
+## FortScan 1.3.0
 
 控制 Markdown 输出行数，保证便于逐文件转换为 TeX/PDF：
 

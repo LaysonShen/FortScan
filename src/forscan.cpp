@@ -39,7 +39,7 @@
 
 namespace forscan {
 
-static const char* kVersion = "1.3.0";
+static const char* kVersion = "1.4.0";
 static const int kMaxIncludeDepth = 32;
 static const int kMaxInitText = 160;
 

@@ -1,0 +1,76 @@
+% FortScan Pandoc LaTeX template.
+%
+% Typical use:
+%   pandoc -s -f markdown -t latex --no-highlight ^
+%          --template tools/pandoc-template.tex 0001.md -o 0001.tex
+%
+% The template is intentionally engine-neutral: pdflatex reads UTF-8 through
+% inputenc, while xelatex/lualatex use fontspec.  The PDF compiler script
+% continues the page counter across separately compiled pieces.
+
+\PassOptionsToPackage{unicode}{hyperref}
+\PassOptionsToPackage{hyphens}{url}
+
+\documentclass[$if(fontsize)$$fontsize$$else$11pt$endif$,a4paper]{article}
+
+\usepackage{iftex}
+\ifPDFTeX
+  \usepackage[T1]{fontenc}
+  \usepackage[utf8]{inputenc}
+  \usepackage{lmodern}
+\else
+  \usepackage{fontspec}
+\fi
+
+\usepackage{amsmath,amssymb}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{longtable,booktabs,array}
+\usepackage{calc}
+\usepackage{etoolbox}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\hypersetup{hidelinks}
+
+% Match the table behavior of Pandoc's default LaTeX template.
+\makeatletter
+\patchcmd\longtable{\par}{\if@noskipsec\mbox{}\fi\par}{}{}
+\makeatother
+\providecommand{\tightlist}{%
+  \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt plus 2pt minus 1pt}
+\setlength{\emergencystretch}{3em}
+\setcounter{secnumdepth}{-\maxdimen}
+
+% Each generated PDF is a building block.  tex_to_pdf.py adjusts the starting
+% page number so the merged document keeps one continuous page sequence.
+\pagestyle{plain}
+
+$for(header-includes)$
+$header-includes$
+$endfor$
+
+$if(title)$
+\title{$title$}
+$endif$
+$if(author)$
+\author{$author$}
+$endif$
+$if(date)$
+\date{$date$}
+$endif$
+
+\begin{document}
+
+$if(title)$
+\maketitle
+$endif$
+$if(toc)$
+\tableofcontents
+$endif$
+
+$body$
+
+\end{document}

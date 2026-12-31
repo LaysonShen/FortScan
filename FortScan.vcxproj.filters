@@ -11,6 +11,9 @@
     <Filter Include="Tests">
       <UniqueIdentifier>{7E1B3C4D-5F6A-478B-9C0D-1E2F3A4B5C6D}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Tools">
+      <UniqueIdentifier>{9A2C4E6F-1B3D-4F5A-8C7E-2D4F6A8B0C1E}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="src\forscan.cpp">
@@ -35,6 +38,15 @@
     </None>
     <None Include="tests\check_fixture.py">
       <Filter>Tests</Filter>
+    </None>
+    <None Include="tools\pandoc-template.tex">
+      <Filter>Tools</Filter>
+    </None>
+    <None Include="tools\md_to_tex.py">
+      <Filter>Tools</Filter>
+    </None>
+    <None Include="tools\tex_to_pdf.py">
+      <Filter>Tools</Filter>
     </None>
   </ItemGroup>
 </Project>
