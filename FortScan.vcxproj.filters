@@ -48,8 +48,5 @@
     <None Include="tools\tex_to_pdf.py">
       <Filter>Tools</Filter>
     </None>
-    <None Include="tools\requirements.txt">
-      <Filter>Tools</Filter>
-    </None>
   </ItemGroup>
 </Project>

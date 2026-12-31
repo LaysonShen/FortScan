@@ -44,8 +44,16 @@
 
 % Pandoc emits long tables as longtable environments.  Rotate every table
 % page into landscape orientation so wide tables get the full page width.
-\BeforeBeginEnvironment{longtable}{\begin{landscape}}
-\AfterEndEnvironment{longtable}{\end{landscape}}
+% The typeout markers let tex_to_pdf.py reconstruct page orientations when
+% it builds the final pdfpages merge document.
+\BeforeBeginEnvironment{longtable}{%
+  \begin{landscape}%
+  \typeout{FORSCAN-LS-BEGIN:\thepage}%
+}
+\AfterEndEnvironment{longtable}{%
+  \end{landscape}%
+  \typeout{FORSCAN-LS-END:\thepage}%
+}
 \providecommand{\tightlist}{%
   \setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}}
 

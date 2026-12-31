@@ -3,9 +3,9 @@
 
 The script deliberately does not build one giant TeX document.  Each .tex
 file is compiled by itself to reduce LaTeX memory use, then the resulting
-PDFs are merged in order with pypdf (or PyPDF2).  pypdf is used instead of
-pdfpages because it preserves each source page's size and rotation, such
-as landscape table pages.
+PDFs are merged in order with LaTeX's pdfpages package.  Landscape pages
+are detected from markers written to each piece's log, so no Python PDF
+library is needed.
 """
 
 import argparse
@@ -79,36 +79,69 @@ def page_count_from_log(log_path):
     return int(match.group(1)) if match else None
 
 
-def merge_pdfs(piece_pdfs, output_pdf):
+def landscape_pages_from_log(log_path, start_page, page_count):
     try:
-        try:
-            from pypdf import PdfReader, PdfWriter
-        except ImportError:
-            from PyPDF2 import PdfReader, PdfWriter
-    except ImportError:
-        pdfunite = shutil.which("pdfunite")
-        if pdfunite:
-            result = subprocess.run(
-                [pdfunite] + [str(p) for p in piece_pdfs] +
-                [str(output_pdf)],
-                capture_output=True, text=True,
-                encoding="utf-8", errors="replace")
-            if result.returncode != 0:
-                return False, "pdfunite failed"
-            return True, ""
-        return False, (
-            "Python package pypdf is required to merge PDFs while "
-            "preserving landscape pages. Install it with: "
-            "python -m pip install pypdf")
+        log = log_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return set()
+    begins = [int(v) for v in re.findall(
+        r"FORSCAN-LS-BEGIN:(\d+)", log)]
+    ends = [int(v) for v in re.findall(
+        r"FORSCAN-LS-END:(\d+)", log)]
+    pages = set()
+    for begin, end in zip(begins, ends):
+        for global_page in range(begin, end):
+            local_page = global_page - start_page + 1
+            if 1 <= local_page <= page_count:
+                pages.add(local_page)
+    return pages
 
-    writer = PdfWriter()
-    for pdf_path in piece_pdfs:
-        reader = PdfReader(str(pdf_path))
-        for page in reader.pages:
-            writer.add_page(page)
-    with output_pdf.open("wb") as handle:
-        writer.write(handle)
-    return True, ""
+
+def merge_pdfs(engine_path, build_dir, pieces, output_pdf):
+    merge_tex = build_dir / "merge.tex"
+    wrapper = [
+        "\\documentclass[a4paper]{article}\n",
+        "\\usepackage{pdfpages}\n",
+        "\\pagestyle{empty}\n",
+        "\\begin{document}\n",
+    ]
+    for pdf_path, _start_page, page_count, landscape_pages in pieces:
+        page = 1
+        while page <= page_count:
+            is_landscape = page in landscape_pages
+            run_end = page
+            while ((run_end + 1 <= page_count and
+                    ((run_end + 1) in landscape_pages) == is_landscape)):
+                run_end += 1
+            page_range = (str(page) if run_end == page
+                          else "{}-{}".format(page, run_end))
+            options = ["pages=" + page_range, "noautoscale"]
+            if is_landscape:
+                options.append("landscape=true")
+            wrapper.append("\\includepdf[{}]{{{}}}\n".format(
+                ",".join(options), pdf_path.name))
+            page = run_end + 1
+    wrapper.append("\\end{document}\n")
+    merge_tex.write_text("".join(wrapper), encoding="utf-8")
+
+    merged_pdf = build_dir / "merge.pdf"
+    if merged_pdf.exists():
+        merged_pdf.unlink()
+    result = run_tex(
+        engine_path,
+        [
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "-file-line-error",
+            "merge.tex",
+        ],
+        build_dir)
+    if result.returncode != 0 or not merged_pdf.is_file():
+        print_failure("error: PDF merge failed", result)
+        return False
+    if merged_pdf.resolve() != output_pdf.resolve():
+        shutil.copyfile(str(merged_pdf), str(output_pdf))
+    return True
 
 
 def main():
@@ -167,9 +200,10 @@ def main():
     print("input:  ", input_dir)
     print("build:  ", build_dir)
 
-    piece_pdfs = []
+    pieces = []
     next_page = 1
     for index, tex_file in enumerate(tex_files, 1):
+        start_page = next_page
         expected_pdf = build_dir / (tex_file.stem + ".pdf")
         if expected_pdf.exists():
             expected_pdf.unlink()
@@ -209,14 +243,14 @@ def main():
             print("       build directory was kept:", build_dir)
             return 1
         next_page += page_count
-        piece_pdfs.append(expected_pdf)
+        landscape_pages = landscape_pages_from_log(
+            build_dir / (tex_file.stem + ".log"),
+            start_page, page_count)
+        pieces.append(
+            (expected_pdf, start_page, page_count, landscape_pages))
 
-    print("merging {} PDFs".format(len(piece_pdfs)))
-    merged_ok, merge_error = merge_pdfs(piece_pdfs, output_pdf)
-    if not merged_ok:
-        print("error: PDF merge failed")
-        if merge_error:
-            print("       " + merge_error)
+    print("merging {} PDFs".format(len(pieces)))
+    if not merge_pdfs(engine_path, build_dir, pieces, output_pdf):
         print("       build directory was kept:", build_dir)
         return 1
     print("done: {}".format(output_pdf))
